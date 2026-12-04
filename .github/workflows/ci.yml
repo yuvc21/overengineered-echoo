@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t echoo:ci .
+
+      - name: Start container
+        run: docker run -d --name echoo -p 8080:8080 echoo:ci
+
+      - name: Wait for /health
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fs localhost:8080/health; then exit 0; fi
+            sleep 1
+          done
+          echo "server never became healthy"
+          exit 1
+
+      - name: Smoke tests
+        run: |
+          curl -fs localhost:8080/echo/hello
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST --data-binary 'hi' localhost:8080/files/ci.txt)
+          [ "$code" = 201 ]
+          curl -fs localhost:8080/files/ci.txt | grep -q hi
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST localhost:8080/health)
+          [ "$code" = 404 ]
+      
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs echoo
