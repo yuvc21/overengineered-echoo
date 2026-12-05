@@ -1,5 +1,6 @@
 #include "http_parser.hpp"
 #include "server.hpp"
+#include <cctype>
 #include <cstring> //for c style string handling
 #include <fstream>
 #include <sstream>
@@ -18,6 +19,28 @@ stat("test.txt", &info);         // Like asking "Does this book exist?" 🔍
   struct stat buffer;                    // ← Needs <sys/stat.h>
   return (stat(filePath.c_str(), &buffer) == 0);  // ← Needs <sys/stat.h>
 */
+
+// this is the part that handles reading of image and all...
+// detailed description will be in docs/notes
+static std::string mimeType(const std::string &name) {
+  size_t dot = name.rfind('.');
+  if (dot == std::string::npos)
+    return "application/octet-stream";
+  std::string ext = name.substr(dot + 1);
+  for (char &c : ext)
+    c = std::tolower(static_cast<unsigned char>(c));
+  if (ext == "png")
+    return "image/png";
+  if (ext == "jpg" || ext == "jpeg")
+    return "image/jpeg";
+  if (ext == "gif")
+    return "image/gif";
+  if (ext == "webp")
+    return "image/webp";
+  if (ext == "txt")
+    return "text/plain; charset=utf-8";
+  return "application/octet-stream";
+}
 
 namespace HttpParser {
 std::string extractPath(const std::string &request) {
@@ -116,7 +139,8 @@ std::string generateResponse(const std::string &method, const std::string &path,
         std::string compressed = gzipCompress(content);
         if (!compressed.empty()) {
           std::string response = "HTTP/1.1 200 OK\r\n";
-          response += "Content-Type: application/octet-stream\r\n";
+          response += "Content-Type: " + mimeType(filename) + "\r\n";
+          response += "X-Content-Type-Options: nosniff\r\n";
           response += "Content-Encoding: gzip\r\n";
           response +=
               "Content-Length: " + std::to_string(compressed.size()) + "\r\n";
@@ -128,7 +152,8 @@ std::string generateResponse(const std::string &method, const std::string &path,
 
       // no compression - normal response
       std::string response = "HTTP/1.1 200 OK\r\n";
-      response += "Content-Type: application/octet-stream\r\n";
+      response += "Content-Type: " + mimeType(filename) + "\r\n";
+      response += "X-Content-Type-Options: nosniff\r\n";
       response += "Content-Length: " + std::to_string(content.size()) + "\r\n";
       response += "\r\n";
       response += content;
@@ -257,9 +282,9 @@ bool writeFile(const std::string &filePath, const std::string &content) {
   if (!file.is_open()) {
     return false;
   }
-  file << content << std::endl;
+  file.write(content.data(), static_cast<std::streamsize>(content.size()));
   file.close();
-  return true;
+  return !file.fail();
 }
 
 std::string extractAcceptEncoding(const std::string &request) {
